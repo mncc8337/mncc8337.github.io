@@ -39,10 +39,10 @@
             </header>
 
             <main>
-                {% if not skip_header %}
+                {% if not only_for_styling %}
                 <h1>{{ title }}</h1>
 
-                {% if show_creation_date %}
+                {% if article %}
                 <p class="below-header">{{ creation_date }}</p>
                 {% endif %}
 
