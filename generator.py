@@ -111,13 +111,7 @@ def navbar_generator(nav_items: dict[str, bool]) -> str:
 
 
 def get_url(rel_path: Path) -> str:
-    url: str
-    if rel_path.name == "index.md":
-        url = f"/{rel_path.with_suffix(".html").as_posix()}"
-    else:
-        url = f"/{rel_path.with_suffix("").as_posix()}/index.html"
-
-    return url
+    return f"/{rel_path.with_suffix(".html").as_posix()}"
 
 
 def parse_writeup(
@@ -143,25 +137,26 @@ def parse_writeup(
     if category == "main" or is_directory_index or category in hidden_nav:
         nav_items_copy[category] = True
 
-    if metadata.get("skip_md", False):
+    if metadata.get("only_for_styling", False):
         rendered_content = content
     else:
         rendered_content = md.render(content)
+
+    has_comment_section = metadata.get("article", True) or metadata.get("comment_section", False)
 
     return template.render(
         title=page_title,
         raw_description=raw_description,
         description=md.renderInline(raw_description),
         creation_date=metadata.get("creation_date", get_time_now()),
-        show_creation_date=metadata.get("show_creation_date", True),
         modified_date=get_last_updated_time(path),
         article=metadata.get("article", True),
+        comment_section=has_comment_section,
+        only_for_styling=metadata.get("only_for_styling", False),
         url=url,
-        skip_header=metadata.get("skip_header", False),
         is_directory_index=is_directory_index,
         navbar=navbar_generator(nav_items_copy),
         content=rendered_content,
-        comment_section=(category == "posts" and not is_directory_index),
         site_map=site_map,
         current_category=category,
     )
@@ -184,12 +179,13 @@ output: Path = Path("out/")
 if output.exists() and output.is_dir():
     rmtree(output)
 output.mkdir(parents=True, exist_ok=True)
-copytree(Path("static/"), output, dirs_exist_ok=True)
+copytree(Path("pages/"), output, dirs_exist_ok=True)
+# TODO: remove index.md in out/
 
 NAV_ITEMS: dict[str, bool] = {
     "main": False,
 }
-NAV_HIDDEN_LIST = ("countdown",)
+NAV_HIDDEN_LIST = ("countdown", "grapping-hook", "old")
 
 for item in Path("pages/").iterdir():
     if not item.is_dir():
@@ -203,7 +199,7 @@ pages_dir: Path = Path("pages/")
 site_map: list[dict[str, Any]] = []
 
 # build the site map
-for item in pages_dir.rglob("*.md"):
+for item in pages_dir.rglob("index.md"):
     if not item.is_file():
         continue
 
@@ -232,21 +228,19 @@ for item in pages_dir.rglob("*.md"):
 site_map.sort(key=lambda x: parse_strftime(x["creation_date"]), reverse=True)
 
 # parse and render
-for item in pages_dir.rglob("*.md"):
+for item in pages_dir.rglob("index.md"):
     if not item.is_file():
         continue
 
     post: frontmatter.Post = frontmatter.load(item)
 
+    if post.metadata.get("only_for_metadata", False):
+        continue
+
     parsed: str = parse_writeup(
         md, NAV_ITEMS, item, post.content, post.metadata, site_map, NAV_HIDDEN_LIST
     )
-    generated: Path
-    if item.name == "index.md":
-        generated = output / item.relative_to(pages_dir).with_suffix(".html")
-    else:
-        generated_parent: Path = output / item.relative_to(pages_dir).with_suffix("")
-        generated = generated_parent / Path("index.html")
+    generated: Path = output / item.relative_to(pages_dir).with_suffix(".html")
 
     generated.parent.mkdir(parents=True, exist_ok=True)
 

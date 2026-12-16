@@ -2,7 +2,6 @@
 title: A stupid site
 description: Made using cavemen tools.
 creation_date: 09 Nov 2023
-show_creation_date: False
 article: False
 ---
 ## Hi!
