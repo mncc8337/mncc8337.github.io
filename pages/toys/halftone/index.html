@@ -1,15 +1,47 @@
 <!doctype html>
+
+<fieldset>
+    <legend>settings</legend>
+
+    <div>
+        <input id="file-picker-button" type="file" accept="image/*">
+    </div>
+
+    <div>
+        <input id="transparent-background-checkbox" type="checkbox" checked="true">
+        <label for="transparent-background-checkbox">transparent background</label>
+    </div>
+
+    <div>
+        <button id="set-same-max-radius-button">set same max radius</button>
+        <button id="set-same-spacing-button">set same spacing</button>
+    </div>
+
+    <div>
+        <button id="randomize-angles-button">randomize angles</button>
+        <button id="randomize-offsets-button">randomize offsets</button>
+    </div>
+
+    <div>
+        <label for="image-scale-slider">image scale</label>
+        <input id="image-scale-slider" type="range" min="0.1" max="5.0" step="0.1" value="1">
+        <label id="image-scale-slider-value" for="image-scale-slider">1.0</label>
+    </div>
+</fieldset>
+
 <fieldset style="display: inline-block">
     <legend>draw order</legend>
 
     <div id="screen-list"></div>
-
-    <button id="move-down-button">v</button>
-    <button id="move-up-button">^</button>
 </fieldset>
 <div id="config-field" style="display: inline-block"></div>
 
 <br>
 
-<canvas id="canvas" width="1000" height="1000"></canvas>
+<canvas id="image-canvas" style="display: none"></canvas>
+<canvas id="canvas"></canvas>
 <script src="main.js"></script>
+
+<p>finding the save button? the hell? just right click and "Save Image As..."</p>
+
+<p>halftone v1.0.0</p>
