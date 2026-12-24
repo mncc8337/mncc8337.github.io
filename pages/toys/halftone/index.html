@@ -1,10 +1,18 @@
 <!doctype html>
 
-<fieldset>
+<fieldset style="display: inline">
     <legend>settings</legend>
 
     <div>
+        <input placeholder="paste the image here">
+        <span>or</span>
         <input id="file-picker-button" type="file" accept="image/*">
+        <span>or drag the image into the browse button</span>
+    </div>
+
+    <div>
+        <input id="no-source-image-checkbox" type="checkbox" checked="true">
+        <label for="no-source-image-checkbox">no source image</label>
     </div>
 
     <div>
@@ -28,20 +36,26 @@
         <label id="image-scale-slider-value" for="image-scale-slider">1.0</label>
     </div>
 </fieldset>
+<br>
 
-<fieldset style="display: inline-block">
-    <legend>draw order</legend>
+<fieldset style="display: inline">
+    <legend>screens</legend>
 
     <div id="screen-list"></div>
 </fieldset>
-<div id="config-field" style="display: inline-block"></div>
+
+<div id="config-field" style="display: inline"></div>
 
 <br>
 
 <canvas id="image-canvas" style="display: none"></canvas>
 <canvas id="canvas"></canvas>
+
+<div>
+    <button id="save-result-button">save</button>
+</div>
+
+<p>Enable Javascript JIT for faster rendering</p>
+<p>halftone v1.1.0</p>
+
 <script src="main.js"></script>
-
-<p>finding the save button? the hell? just right click and "Save Image As..."</p>
-
-<p>halftone v1.0.0</p>
