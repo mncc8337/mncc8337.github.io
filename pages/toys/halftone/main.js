@@ -1,4 +1,6 @@
 const transparent_background_checkbox = document.getElementById("transparent-background-checkbox")
+const no_source_image_checkbox = document.getElementById("no-source-image-checkbox")
+
 const config_field = document.getElementById("config-field")
 const screen_list = document.getElementById("screen-list")
 
@@ -9,10 +11,13 @@ var image = new Image()
 const image_canvas = document.getElementById("image-canvas")
 const image_ctx = image_canvas.getContext("2d")
 
-let screens = []
-let current_selected_idx = -1
-let current_selected_field = null
+var image_reader = new FileReader()
+image_reader.onload = re => {
+    image.src = re.target.result
+    no_source_image_checkbox.checked = false
+}
 
+let screen_controls = []
 let image_scale = 1.0
 
 function hash() {
@@ -22,6 +27,29 @@ function hash() {
             v = c == 'x' ? r : (r & 0x3 | 0x8);
         return v.toString(16);
     });
+}
+
+function rgb2cmyk(r, g, b) {
+    let k = 1 - Math.max(r, g, b)
+    let c = 0
+    let m = 0
+    let y = 0
+
+    if(k > 0) {
+        c = (1 - r - k) / (1 - k)
+        m = (1 - g - k) / (1 - k)
+        y = (1 - b - k) / (1 - k)
+    }
+
+    return [c, m, y, k]
+}
+
+function rgb2cmy(r, g, b) {
+    let c = 1 - r
+    let m = 1 - g
+    let y = 1 - b
+
+    return [c, m, y]
 }
 
 class Screen {
@@ -36,25 +64,14 @@ class Screen {
         this.controls = null
     }
 
-    draw(ctx, image_data) {
+    draw(ctx, image_data, image_scale) {
         const cos = Math.cos(this.angle);
         const sin = Math.sin(this.angle);
 
         ctx.beginPath()
+        ctx.fillStyle = this.fill
 
-        if(this.fill == "magenta") {
-            ctx.fillStyle = "#ff00ff"
-        } else if(this.fill == "cyan") {
-            ctx.fillStyle = "#00ffff"
-        } else if(this.fill == "yellow") {
-            ctx.fillStyle = "#ffff00"
-        } else {
-            ctx.fillStyle = "#000000"
-        }
-
-        // side = (dots - 1) * spacing
         // dots  = side / spacing + 1
-
         // use side = sqrt(width**2 + height**2) because the screen, when rotated
         // around the canvas center, should cover all of it.
         const dots_per_line = Math.sqrt(canvas.width ** 2 + canvas.height ** 2) / this.spacing + 1
@@ -76,23 +93,24 @@ class Screen {
 
                 // adds half dimension to offset the coords to the center
                 // so that the coords is rotated around it instead of (0, 0)
-                let x = this.spacing * (cos * col - sin * row) + this.offset_x + canvas.width / 2
-                let y = this.spacing * (sin * col + cos * row) + this.offset_y + canvas.height / 2
-                let radius = this.radius
+                let x = this.spacing * (cos * col - sin * row) + this.offset_x + ctx.canvas.width / 2
+                let y = this.spacing * (sin * col + cos * row) + this.offset_y + ctx.canvas.height / 2
+
+                let dot_radius = this.radius
 
                 if(image_data) {
-                    const diameter = radius * 2
+                    const diameter = this.radius * 2
 
                     let red = 0
                     let green = 0
                     let blue = 0
                     let pixel_num = 0
 
-                    const sx = Math.max(0, Math.min(canvas.width - diameter, Math.floor(x - radius)));
-                    const sy = Math.max(0, Math.min(canvas.height - diameter, Math.floor(y - radius)));
+                    const sx = Math.max(0, Math.min(ctx.canvas.width - diameter, Math.floor(x - this.radius)));
+                    const sy = Math.max(0, Math.min(ctx.canvas.height - diameter, Math.floor(y - this.radius)));
 
-                    for(var dx = sx; dx < sx + diameter && dx < canvas.width; dx += 1) {
-                        for(var dy = sy; dy < sy + diameter && dy < canvas.height; dy += 1) {
+                    for(var dx = sx; dx < sx + diameter && dx < ctx.canvas.width; dx += 1) {
+                        for(var dy = sy; dy < sy + diameter && dy < ctx.canvas.height; dy += 1) {
                             let ix = Math.floor(dx / image_scale)
                             let iy = Math.floor(dy / image_scale)
                             const data_idx = 4 * (image_canvas.width * iy + ix)
@@ -108,43 +126,204 @@ class Screen {
                     green /= pixel_num * 255
                     blue /= pixel_num * 255
 
-                    // convert to cmyk
-                    let key = 1 - Math.max(red, green, blue)
-                    let cyan = 0
-                    let magenta = 0
-                    let yellow = 0
-
-                    if(key > 0) {
-                        cyan = (1 - red - key) / (1 - key)
-                        magenta = (1 - green - key) / (1 - key)
-                        yellow = (1 - blue - key) / (1 - key)
-                    }
-
                     let percentage = 0
 
-                    if(this.fill == "cyan") {
+                    const [cyan, magenta, yellow, key] = rgb2cmyk(red, green, blue)
+
+                    if(this.fill == "#00ffff") {
                         percentage = cyan
-                    } else if(this.fill == "magenta") {
+                    } else if(this.fill == "#ff00ff") {
                         percentage = magenta
-                    } else if(this.fill == "yellow") {
+                    } else if(this.fill == "#ffff00") {
                         percentage = yellow
-                    } else {
+                    } else if(this.fill == "#000000") {
                         percentage = key
                     }
 
                     // area = pi * radius ** 2
                     // so to set the area to cover percentage %
                     // we multiply the radius by sqrt(percentage)
-                    radius *= Math.sqrt(percentage)
+                    dot_radius *= Math.sqrt(percentage)
                 }
 
                 ctx.moveTo(x, y)
-                ctx.arc(x, y, radius, 0, 2 * Math.PI)
+                ctx.arc(x, y, dot_radius, 0, 2 * Math.PI)
             }
         }
 
         ctx.fill()
         ctx.closePath()
+    }
+}
+
+class ScreenControls {
+    constructor(label, screen, callback) {
+        this.label = label
+        this.screen = screen
+        this.callback = callback
+        this.create_controls()
+    }
+
+    create_controls() {
+        this.controls = document.createElement("fieldset")
+        this.controls.style = "display: inline-block"
+
+        let legend = document.createElement("legend")
+        legend.innerHTML = this.label
+        this.controls.appendChild(legend)
+
+        function create_slider(controls, label_str, min, max, value, step) {
+            let hashn = hash()
+
+            let slider = document.createElement("input");
+            slider.type = "range"
+            slider.min = min
+            slider.max = max
+            slider.value = value
+            slider.step = step
+            slider.id = hashn
+
+            let label = document.createElement("label");
+            label.innerHTML = label_str
+            label.htmlFor = hashn
+
+            let value_label = document.createElement("label");
+            value_label.innerHTML = value
+            value_label.htmlFor = hashn
+
+            slider.set_value = (value) => {
+                slider.value = value
+                value_label.innerHTML= value
+            }
+
+            slider.oninput = () => {
+                slider.set_value(slider.value)
+            }
+            slider.onchange = slider.oninput
+
+            let container = document.createElement("div")
+            container.appendChild(label)
+            container.appendChild(slider)
+            container.appendChild(value_label)
+
+            controls.appendChild(container)
+            return slider
+        }
+
+        function create_checkbox(controls, label_str, default_val) {
+            let hashn = hash()
+
+            let checkbox = document.createElement("input");
+            checkbox.type = "checkbox"
+            checkbox.id = hashn
+            checkbox.checked = default_val
+
+            let label = document.createElement("label");
+            label.innerHTML = label_str
+            label.htmlFor = hashn
+
+            let container = document.createElement("div")
+            container.appendChild(checkbox)
+            container.appendChild(label)
+            controls.appendChild(container)
+            return checkbox
+        }
+
+        this.enable = create_checkbox(this.controls, "enable", true)
+        this.enable.onchange = () => {
+            this.set_enable(this.enable.checked)
+        }
+
+        this.offset_x = create_slider(this.controls, "offset x", -100, 100, 0, 0.1);
+        this.offset_x.oninput = () => {
+            this.set_offset_x(parseFloat(this.offset_x.value))
+        }
+        this.offset_x.onchange = this.offset_x.oninput
+
+        this.offset_y = create_slider(this.controls, "offset y", -100, 100, 0, 0.1);
+        this.offset_y.oninput = () => {
+            this.set_offset_y(parseFloat(this.offset_y.value))
+        }
+        this.offset_y.onchange = this.offset_y.oninput
+
+        this.angle = create_slider(this.controls, "angle", 0.0, 90.0, 0.0, 0.1);
+        this.angle.oninput = () => {
+            this.set_angle(parseFloat(this.angle.value) / 180.0 * Math.PI)
+        }
+        this.angle.onchange = this.angle.oninput
+
+        this.radius = create_slider(this.controls, "max radius", 1, 10, 10, 0.1);
+        this.radius.oninput = () => {
+            this.set_radius(parseFloat(this.radius.value))
+        }
+        this.radius.onchange = this.radius.oninput
+
+        this.spacing = create_slider(this.controls, "spacing", 2, 100, 20, 0.1);
+        this.spacing.oninput = () => {
+            let spacing = parseFloat(this.spacing.value)
+            this.offset_x.max = spacing
+            this.offset_x.min = -spacing
+            this.offset_y.max = spacing
+            this.offset_y.min = -spacing
+            this.radius.max = spacing / 2
+            this.set_spacing(spacing)
+        }
+        this.spacing.onchange = this.spacing.oninput
+    }
+
+    set_enable(enable) {
+        this.screen.enable = enable
+        this.enable.checked = enable
+        this.callback()
+    }
+
+    set_offset_x(offset_x) {
+        this.screen.offset_x = offset_x
+        this.offset_x.set_value(offset_x)
+        this.callback()
+    }
+
+    set_offset_y(offset_y) {
+        this.screen.offset_y = offset_y
+        this.offset_y.set_value(offset_y)
+        this.callback()
+    }
+
+    set_angle(angle) {
+        this.screen.angle = angle
+        this.angle.set_value(angle * 180.0 / Math.PI)
+        this.callback()
+    }
+
+    set_radius(radius) {
+        this.screen.radius = radius
+        this.radius.set_value(radius)
+        this.callback()
+    }
+
+    set_spacing(spacing) {
+        this.screen.spacing = spacing
+        this.spacing.set_value(spacing)
+
+        if(this.screen.radius > spacing / 2) {
+            this.set_radius(spacing / 2)
+        }
+
+        if(this.screen.offset_x > spacing) {
+            this.set_offset_x(spacing)
+        }
+        if(this.screen.offset_x < -spacing) {
+            this.set_offset_x(-spacing)
+        }
+
+        if(this.screen.offset_y > spacing) {
+            this.set_offset_y(spacing)
+        }
+        if(this.screen.offset_y < -spacing) {
+            this.set_offset_y(-spacing)
+        }
+
+        this.callback()
     }
 }
 
@@ -158,172 +337,39 @@ function redraw_all() {
 
     ctx.globalCompositeOperation = "multiply"
 
-    let image_data = image_ctx.getImageData(0, 0, image_canvas.width, image_canvas.height).data
-    for(let screen of screens) {
-        if(!screen.enable) continue
-        screen.draw(ctx, image_data)
+    let image_data = null
+    if(!no_source_image_checkbox.checked) {
+        image_data = image_ctx.getImageData(
+            0,
+            0,
+            image_canvas.width,
+            image_canvas.height
+        ).data
+    }
+
+    for(const controls of screen_controls) {
+        if(!controls.screen.enable) continue
+        controls.screen.draw(ctx, image_data, image_scale)
     }
 }
 
-function create_controls(screen) {
-    let controls_container = document.createElement("fieldset")
-    controls_container.style = "display: inline-block"
-
-    let legend = document.createElement("legend")
-    legend.innerHTML = screen.fill
-    controls_container.appendChild(legend)
-
-    function create_slider(label_str, min, max, value, step) {
-        let hashn = hash()
-
-        let slider = document.createElement("input");
-        slider.type = "range"
-        slider.min = min
-        slider.max = max
-        slider.value = value
-        slider.step = step
-        slider.id = hashn
-
-        let label = document.createElement("label");
-        label.innerHTML = label_str
-        label.htmlFor = hashn
-
-        let value_label = document.createElement("label");
-        value_label.innerHTML = value
-        value_label.htmlFor = hashn
-
-        slider.addEventListener("input", () => {
-            value_label.innerHTML = slider.value
-        })
-
-        let container = document.createElement("div")
-        container.appendChild(label)
-        container.appendChild(slider)
-        container.appendChild(value_label)
-
-        controls_container.appendChild(container)
-
-        return slider
-    }
-
-    function create_checkbox(label_str, default_val) {
-        let hashn = hash()
-
-        let checkbox = document.createElement("input");
-        checkbox.type = "checkbox"
-        checkbox.id = hashn
-        checkbox.checked = default_val
-
-        let label = document.createElement("label");
-        label.innerHTML = label_str
-        label.htmlFor = hashn
-
-        let container = document.createElement("div")
-        container.appendChild(checkbox)
-        container.appendChild(label)
-        controls_container.appendChild(container)
-
-        return checkbox
-    }
-
-    const enable_box = create_checkbox("enable", true)
-    enable_box.addEventListener("change", () => {
-        screen.enable = enable_box.checked
-        redraw_all()
-    })
-
-    const offset_x_slider = create_slider("offset x", -100, 100, 0, 0.1);
-    offset_x_slider.addEventListener("input", () => {
-        screen.offset_x = parseFloat(offset_x_slider.value)
-        redraw_all()
-    })
-
-    const offset_y_slider = create_slider("offset y", -100, 100, 0, 0.1);
-    offset_y_slider.addEventListener("input", () => {
-        screen.offset_y = parseFloat(offset_y_slider.value)
-        redraw_all()
-    })
-
-    const angle_slider = create_slider("angle", 0.0, 45.0, 0.0, 0.01);
-    angle_slider.addEventListener("input", () => {
-        screen.angle = parseFloat(angle_slider.value) / 180.0 * Math.PI
-        redraw_all()
-    })
-
-    const radius_slider = create_slider("max radius", 3, 10, 10, 0.1);
-    radius_slider.addEventListener("input", () => {
-        screen.radius = parseFloat(radius_slider.value)
-        redraw_all()
-    })
-
-    const spacing_slider = create_slider("spacing", 10, 100, 20, 0.1);
-    spacing_slider.addEventListener("input", () => {
-        screen.spacing = parseFloat(spacing_slider.value)
-        redraw_all()
-
-        offset_x_slider.max = spacing_slider.value
-        offset_x_slider.min = -spacing_slider.value
-        if(offset_x_slider.value > spacing_slider.value) {
-            offset_x_slider.value = offset_x_slider.max
-            offset_x_slider.dispatchEvent(new Event("input"));
-        }
-        if(offset_x_slider.value < -spacing_slider.value) {
-            offset_x_slider.value = offset_x_slider.min
-            offset_x_slider.dispatchEvent(new Event("input"));
-        }
-
-        offset_y_slider.max = spacing_slider.value
-        offset_y_slider.min = -spacing_slider.value
-        if(offset_y_slider.value > spacing_slider.value) {
-            offset_y_slider.value = offset_y_slider.max
-            offset_y_slider.dispatchEvent(new Event("input"));
-        }
-        if(offset_y_slider.value < -spacing_slider.value) {
-            offset_y_slider.value = offset_y_slider.min
-            offset_y_slider.dispatchEvent(new Event("input"));
-        }
-
-        radius_slider.max = spacing_slider.value / 2
-        if(radius_slider.value >= spacing_slider.value / 2) {
-            radius_slider.value = radius_slider.max
-            radius_slider.dispatchEvent(new Event("input"));
-        }
-    })
-
-    screen.ui = {
-        enable: enable_box,
-        offset_x: offset_x_slider,
-        offset_y: offset_y_slider,
-        angle: angle_slider,
-        radius: radius_slider,
-        spacing: spacing_slider,
-    }
-
-    screen.controls = controls_container
-    return controls_container
-}
-
-function create_screen(fill) {
+function create_screen(label, fill) {
     let screen = new Screen(fill)
-    create_controls(screen)
-    screens.push(screen)
-    return screen
+    let controls = new ScreenControls(label, screen, redraw_all)
+    screen_controls.push(controls)
+    return controls
 }
 
-function set_config_field(screen) {
+function set_config_field(controls) {
     // clear children
     while(config_field.firstChild)
         config_field.removeChild(config_field.lastChild);
 
-    config_field.appendChild(screen.controls)
+    config_field.appendChild(controls)
 }
 
 function build_screen_list() {
-    // clear children
-    while(screen_list.firstChild)
-        screen_list.removeChild(screen_list.lastChild);
-
-    for(const screen of screens) {
+    for(const controls of screen_controls) {
         let container = document.createElement("div")
 
         let hashn = hash()
@@ -334,20 +380,12 @@ function build_screen_list() {
         field.id = hashn
 
         let label = document.createElement("label")
-        label.innerHTML = screen.fill
+        label.innerHTML = controls.label
         label.htmlFor = hashn
 
-        field.addEventListener("change", () => {
-            // find current idx
-            for(var i = 0; i < screens.length; i++) {
-                if(screens[i] == screen) {
-                    current_selected_idx = i
-                    break
-                }
-            }
-            current_selected_field = container
-            set_config_field(screen)
-        })
+        field.onchange = () => {
+            set_config_field(controls.controls)
+        }
 
         container.appendChild(field)
         container.appendChild(label)
@@ -355,9 +393,11 @@ function build_screen_list() {
     }
 }
 
-transparent_background_checkbox.addEventListener("change", redraw_all)
+transparent_background_checkbox.onchange = redraw_all
 
-image.addEventListener("load", () => {
+no_source_image_checkbox.onchange = redraw_all
+
+image.onload = () => {
     image_canvas.width = image.width
     image_canvas.height = image.height
     canvas.width = image.width * image_scale
@@ -365,102 +405,111 @@ image.addEventListener("load", () => {
 
     image_ctx.reset()
     image_ctx.drawImage(image, 0, 0, image.width, image.height);
+
     redraw_all();
-})
+}
 
-const file_picker_button = document.getElementById("file-picker-button")
-file_picker_button.addEventListener("change", e => {
+document.getElementById("file-picker-button").onchange = e => {
     var file = e.target.files[0]
-    var reader = new FileReader()
-    reader.readAsDataURL(file)
+    image_reader.readAsDataURL(file)
+}
 
-    reader.onload = re => {
-        image.src = re.target.result
+// Source - https://stackoverflow.com/a/51586232
+// Posted by Emanuel
+// Retrieved 2026-12-24, License - CC BY-SA 4.0
+document.onpaste = event => {
+    var items = (event.clipboardData || event.originalEvent.clipboardData).items;
+    for(index in items) {
+        var item = items[index];
+        if(item.kind === 'file') {
+            var blob = item.getAsFile();
+            image_reader.readAsDataURL(blob);
+        }
     }
-})
+}
 
 const image_scale_slider = document.getElementById("image-scale-slider")
 const image_scale_slider_value = document.getElementById("image-scale-slider-value")
-image_scale_slider.addEventListener("input", () => {
+image_scale_slider.oninput = () => {
     image_scale_slider_value.innerHTML = image_scale_slider.value
+}
+image_scale_slider.onchange = () => {
     image_scale = parseFloat(image_scale_slider.value)
     canvas.width = image_canvas.width * image_scale
     canvas.height = image_canvas.height * image_scale
     redraw_all()
-})
+}
 
-const randomize_angles_button = document.getElementById("randomize-angles-button")
-randomize_angles_button.addEventListener("click", () => {
-    for (let screen of screens) {
-        screen.ui.angle.value = (Math.random() * 45).toFixed(2)
-        screen.ui.angle.dispatchEvent(new Event("input"))
+document.getElementById("randomize-angles-button").onclick = () => {
+    for(let controls of screen_controls) {
+        controls.set_angle(Math.random() * Math.PI / 2)
     }
-})
+}
 
-const randomize_offsets_button = document.getElementById("randomize-offsets-button")
-randomize_offsets_button.addEventListener("click", () => {
-    for (let screen of screens) {
-        const offset = () => ((Math.random() * 2 - 1) * screen.spacing).toFixed(2)
-        screen.ui.offset_x.value = offset()
-        screen.ui.offset_x.dispatchEvent(new Event("input"))
-        screen.ui.offset_y.value = offset()
-        screen.ui.offset_y.dispatchEvent(new Event("input"))
+document.getElementById("randomize-offsets-button").onclick = () => {
+    for(let controls of screen_controls) {
+        const offset = () => (Math.random() * 2 - 1) * controls.screen.spacing
+        controls.set_offset_x(offset())
+        controls.set_offset_y(offset())
     }
-})
+}
 
-const set_same_max_radius_button = document.getElementById("set-same-max-radius-button")
-set_same_max_radius_button.addEventListener("click", () => {
+document.getElementById("set-same-max-radius-button").onclick = () => {
     // find the one with the max deviation and assign it to the other one
 
     let avg = 0
-    for (let screen of screens) {
-        avg += screen.radius
+    for(const controls of screen_controls) {
+        avg += controls.screen.radius
     }
-    avg /= screens.length
+    avg /= screen_controls.length
 
     let radius = -1
     let delta = 0
-    for (let screen of screens) {
-        let temp_delta = Math.abs(screen.radius - avg)
+    for(const controls of screen_controls) {
+        let temp_delta = Math.abs(controls.screen.radius - avg)
         if (radius == -1 || temp_delta > delta) {
             delta = temp_delta
-            radius = screen.radius
+            radius = controls.screen.radius
         }
     }
 
-    for (let screen of screens) {
-        screen.ui.radius.value = Math.min(radius, screen.spacing / 2)
-        screen.ui.radius.dispatchEvent(new Event("input"))
+    for(let controls of screen_controls) {
+        controls.set_radius(radius)
     }
-})
+}
 
-const set_same_spacing_button = document.getElementById("set-same-spacing-button")
-set_same_spacing_button.addEventListener("click", () => {
+document.getElementById("set-same-spacing-button").onclick = () => {
     let avg = 0
-    for (let screen of screens) {
-        avg += screen.spacing
+    for(const controls of screen_controls) {
+        avg += controls.screen.spacing
     }
-    avg /= screens.length
+    avg /= screen_controls.length
 
     let spacing = -1
     let delta = 0
-    for (let screen of screens) {
-        let temp_delta = Math.abs(screen.spacing - avg)
-        if (spacing == -1 || temp_delta > delta) {
+    for(const controls of screen_controls) {
+        let temp_delta = Math.abs(controls.screen.spacing - avg)
+        if(spacing == -1 || temp_delta > delta) {
             delta = temp_delta
-            spacing = screen.spacing
+            spacing = controls.screen.spacing
         }
     }
 
-    for (let screen of screens) {
-        screen.ui.spacing.value = spacing
-        screen.ui.spacing.dispatchEvent(new Event("input"))
+    for(let controls of screen_controls) {
+        controls.set_spacing(spacing)
     }
-})
+}
 
-create_screen("cyan")
-create_screen("magenta")
-create_screen("yellow")
-create_screen("black")
+document.getElementById("save-result-button").onclick = () => {
+    var a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png", 1.0);
+    a.download = "canvas.png";
+    a.click();
+}
+
+create_screen("cyan", "#00ffff")
+create_screen("magenta", "#ff00ff")
+create_screen("yellow", "#ffff00")
+create_screen("black", "#000000")
 build_screen_list()
 redraw_all()
