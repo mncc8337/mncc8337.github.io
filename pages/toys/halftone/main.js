@@ -1,8 +1,8 @@
 const transparent_background_checkbox = document.getElementById("transparent-background-checkbox")
 const no_source_image_checkbox = document.getElementById("no-source-image-checkbox")
 
-const config_field = document.getElementById("config-field")
 const screen_list = document.getElementById("screen-list")
+const mode_list = document.getElementById("mode-list")
 
 const canvas = document.getElementById("canvas")
 const ctx = canvas.getContext("2d")
@@ -17,8 +17,13 @@ image_reader.onload = re => {
     no_source_image_checkbox.checked = false
 }
 
-let screen_controls = []
+let modes = []
+let mode_idx = 0
 let image_scale = 1.0
+
+function current_controls() {
+    return modes[mode_idx].controls
+}
 
 function hash() {
     return 'xxxxxxxx'
@@ -29,31 +34,79 @@ function hash() {
     });
 }
 
-function rgb2cmyk(r, g, b) {
-    let k = 1 - Math.max(r, g, b)
-    let c = 0
-    let m = 0
-    let y = 0
-
-    if(k > 0) {
-        c = (1 - r - k) / (1 - k)
-        m = (1 - g - k) / (1 - k)
-        y = (1 - b - k) / (1 - k)
-    }
-
-    return [c, m, y, k]
+function rgb2cmy_c(r, g, b) {
+    return 1 - r
 }
 
-function rgb2cmy(r, g, b) {
-    let c = 1 - r
-    let m = 1 - g
-    let y = 1 - b
+function rgb2cmy_m(r, g, b) {
+    return 1 - g
+}
 
-    return [c, m, y]
+function rgb2cmy_y(r, g, b) {
+    return 1 - b
+}
+
+function rgb2cmyk_k(r, g, b) {
+    return 1 - Math.max(r, g, b)
+}
+
+function rgb2cmyk_c(r, g, b) {
+    let k = 1 - Math.max(r, g, b)
+    if(k > 0) return (1 - r - k) / (1 - k)
+    return 0
+}
+
+function rgb2cmyk_m(r, g, b) {
+    let k = 1 - Math.max(r, g, b)
+    if(k > 0) return (1 - g - k) / (1 - k)
+    return 0
+}
+
+function rgb2cmyk_y(r, g, b) {
+    let k = 1 - Math.max(r, g, b)
+    if(k > 0) return (1 - b - k) / (1 - k)
+    return 0
+}
+
+function rgb2rgb_r(r, g, b) {
+    return r
+}
+
+function rgb2rgb_g(r, g, b) {
+    return g
+}
+
+function rgb2rgb_b(r, g, b) {
+    return b
+}
+
+function rgb2rgbw_w(r, g, b) {
+    return Math.min(r, g, b)
+}
+
+function rgb2rgbw_r(r, g, b) {
+    let w = Math.min(r, g, b)
+    if(w < 1)
+        return (r - w) / (1 - w)
+    return 0
+}
+
+function rgb2rgbw_g(r, g, b) {
+    let w = Math.min(r, g, b)
+    if(w < 1)
+        return (g - w) / (1 - w)
+    return 0
+}
+
+function rgb2rgbw_b(r, g, b) {
+    let w = Math.min(r, g, b)
+    if(w < 1)
+        return (b - w) / (1 - w)
+    return 0
 }
 
 class Screen {
-    constructor(fill) {
+    constructor(fill, weight_func) {
         this.enable = true
         this.fill = fill
         this.offset_x = 0
@@ -61,6 +114,7 @@ class Screen {
         this.angle = 0
         this.radius = 10
         this.spacing = 20
+        this.weight_func = weight_func
         this.controls = null
     }
 
@@ -126,24 +180,12 @@ class Screen {
                     green /= pixel_num * 255
                     blue /= pixel_num * 255
 
-                    let percentage = 0
-
-                    const [cyan, magenta, yellow, key] = rgb2cmyk(red, green, blue)
-
-                    if(this.fill == "#00ffff") {
-                        percentage = cyan
-                    } else if(this.fill == "#ff00ff") {
-                        percentage = magenta
-                    } else if(this.fill == "#ffff00") {
-                        percentage = yellow
-                    } else if(this.fill == "#000000") {
-                        percentage = key
-                    }
+                    let density = this.weight_func(red, green, blue)
 
                     // area = pi * radius ** 2
-                    // so to set the area to cover percentage %
-                    // we multiply the radius by sqrt(percentage)
-                    dot_radius *= Math.sqrt(percentage)
+                    // so to set the area to cover that much weight
+                    // we multiply the radius by sqrt(weight)
+                    dot_radius *= Math.sqrt(density)
                 }
 
                 ctx.moveTo(x, y)
@@ -327,16 +369,44 @@ class ScreenControls {
     }
 }
 
-function redraw_all() {
-    ctx.reset()
+class ScreenSet {
+    constructor(label, controls, mode = "subtractive") {
+        this.label = label
+        this.controls = controls
 
-    if(!transparent_background_checkbox.checked) {
-        ctx.fillStyle = "#ffffff"
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        if(mode == "subtractive") {
+            this.composite_op = "multiply"
+        } else if(mode == "additive") {
+            this.composite_op = "lighter"
+        } else {
+            this.composite_op = "source-over"
+        }
     }
 
-    ctx.globalCompositeOperation = "multiply"
+    draw(ctx, image_data, image_scale, has_transparent_background) {
+        ctx.reset()
 
+        if(!has_transparent_background) {
+            if(this.composite_op == "multiply") {
+                ctx.fillStyle = "#ffffff"
+            } else if(this.composite_op == "lighter") {
+                ctx.fillStyle = "#000000"
+            } else {
+                ctx.fillStyle = "#ffffff"
+            }
+            ctx.fillRect(0, 0, canvas.width, canvas.height)
+        }
+
+        ctx.globalCompositeOperation = this.composite_op
+
+        for(const controls of this.controls) {
+            if(!controls.screen.enable) continue
+            controls.screen.draw(ctx, image_data, image_scale)
+        }
+    }
+}
+
+function redraw_all() {
     let image_data = null
     if(!no_source_image_checkbox.checked) {
         image_data = image_ctx.getImageData(
@@ -347,49 +417,60 @@ function redraw_all() {
         ).data
     }
 
-    for(const controls of screen_controls) {
-        if(!controls.screen.enable) continue
-        controls.screen.draw(ctx, image_data, image_scale)
-    }
+    modes[mode_idx].draw(
+        ctx,
+        image_data,
+        image_scale,
+        transparent_background_checkbox.checked
+    )
 }
 
-function create_screen(label, fill) {
-    let screen = new Screen(fill)
+function create_screen(label, fill, weight_func) {
+    let screen = new Screen(fill, weight_func)
     let controls = new ScreenControls(label, screen, redraw_all)
-    screen_controls.push(controls)
     return controls
 }
 
-function set_config_field(controls) {
+function rebuild_screen_list() {
     // clear children
-    while(config_field.firstChild)
-        config_field.removeChild(config_field.lastChild);
+    while(screen_list.firstChild)
+        screen_list.removeChild(screen_list.lastChild);
 
-    config_field.appendChild(controls)
+    for(const controls of current_controls()) {
+        screen_list.appendChild(controls.controls)
+    }
 }
 
-function build_screen_list() {
-    for(const controls of screen_controls) {
+function rebuild_mode_list() {
+    // clear children
+    while(mode_list.firstChild)
+        mode_list.removeChild(mode_list.lastChild);
+
+    for(const screen_set_idx in modes) {
+        const screen_set = modes[screen_set_idx]
+
         let container = document.createElement("div")
 
         let hashn = hash()
 
         let field = document.createElement("input")
         field.type = "radio"
-        field.name = "screen-select"
+        field.name = "set-select"
         field.id = hashn
 
         let label = document.createElement("label")
-        label.innerHTML = controls.label
+        label.innerHTML = screen_set.label
         label.htmlFor = hashn
 
         field.onchange = () => {
-            set_config_field(controls.controls)
+            mode_idx = screen_set_idx
+            rebuild_screen_list()
+            redraw_all()
         }
 
         container.appendChild(field)
         container.appendChild(label)
-        screen_list.appendChild(container)
+        mode_list.appendChild(container)
     }
 }
 
@@ -441,13 +522,13 @@ image_scale_slider.onchange = () => {
 }
 
 document.getElementById("randomize-angles-button").onclick = () => {
-    for(let controls of screen_controls) {
+    for(let controls of current_controls()) {
         controls.set_angle(Math.random() * Math.PI / 2)
     }
 }
 
 document.getElementById("randomize-offsets-button").onclick = () => {
-    for(let controls of screen_controls) {
+    for(let controls of current_controls()) {
         const offset = () => (Math.random() * 2 - 1) * controls.screen.spacing
         controls.set_offset_x(offset())
         controls.set_offset_y(offset())
@@ -456,6 +537,8 @@ document.getElementById("randomize-offsets-button").onclick = () => {
 
 document.getElementById("set-same-max-radius-button").onclick = () => {
     // find the one with the max deviation and assign it to the other one
+
+    let screen_controls = current_controls()
 
     let avg = 0
     for(const controls of screen_controls) {
@@ -479,6 +562,8 @@ document.getElementById("set-same-max-radius-button").onclick = () => {
 }
 
 document.getElementById("set-same-spacing-button").onclick = () => {
+    let screen_controls = current_controls()
+
     let avg = 0
     for(const controls of screen_controls) {
         avg += controls.screen.spacing
@@ -507,9 +592,45 @@ document.getElementById("save-result-button").onclick = () => {
     a.click();
 }
 
-create_screen("cyan", "#00ffff")
-create_screen("magenta", "#ff00ff")
-create_screen("yellow", "#ffff00")
-create_screen("black", "#000000")
-build_screen_list()
+modes.push(new ScreenSet(
+    "CMY",
+    [
+        create_screen("cyan", "#00ffff", rgb2cmy_c),
+        create_screen("magenta", "#ff00ff", rgb2cmy_m),
+        create_screen("yellow", "#ffff00", rgb2cmy_y),
+    ]
+))
+
+modes.push(new ScreenSet(
+    "CMYK",
+    [
+        create_screen("cyan", "#00ffff", rgb2cmyk_c),
+        create_screen("magenta", "#ff00ff", rgb2cmyk_m),
+        create_screen("yellow", "#ffff00", rgb2cmyk_y),
+        create_screen("black", "#000000", rgb2cmyk_k),
+    ]
+))
+
+modes.push(new ScreenSet(
+    "RGB",
+    [
+        create_screen("red", "#ff0000", rgb2rgb_r),
+        create_screen("green", "#00ff00", rgb2rgb_g),
+        create_screen("blue", "#0000ff", rgb2rgb_b),
+    ],
+    "additive"
+))
+
+modes.push(new ScreenSet(
+    "RGBW",
+    [
+        create_screen("red", "#ff0000", rgb2rgbw_r),
+        create_screen("green", "#00ff00", rgb2rgbw_g),
+        create_screen("blue", "#0000ff", rgb2rgbw_b),
+        create_screen("white", "#ffffff", rgb2rgbw_w),
+    ],
+    "additive"
+))
+
+rebuild_mode_list()
 redraw_all()

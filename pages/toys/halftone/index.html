@@ -11,12 +11,12 @@
     </div>
 
     <div>
-        <input id="no-source-image-checkbox" type="checkbox" checked="true">
+        <input id="no-source-image-checkbox" type="checkbox" checked>
         <label for="no-source-image-checkbox">no source image</label>
     </div>
 
     <div>
-        <input id="transparent-background-checkbox" type="checkbox" checked="true">
+        <input id="transparent-background-checkbox" type="checkbox">
         <label for="transparent-background-checkbox">transparent background</label>
     </div>
 
@@ -39,12 +39,16 @@
 <br>
 
 <fieldset style="display: inline">
+    <legend>modes</legend>
+
+    <div id="mode-list"></div>
+</fieldset>
+
+<fieldset style="display: inline">
     <legend>screens</legend>
 
     <div id="screen-list"></div>
 </fieldset>
-
-<div id="config-field" style="display: inline"></div>
 
 <br>
 
@@ -56,6 +60,28 @@
 </div>
 
 <p>Enable Javascript JIT for faster rendering</p>
-<p>halftone v1.1.0</p>
+
+<div>
+    <h1>changelog</h1>
+    <h2>v1.2.0</h2>
+    <ul>
+        <li>added multiple modes: CMY, RGB, RGBW</li>
+        <li>added changelog</li>
+    </ul>
+
+    <h2>v1.1.0</h2>
+    <ul>
+        <li>added image paste field</li>
+        <li>added option to toggle transparent background</li>
+        <li>added buttons to set same max radius, spacing; set random angles, offset</li>
+        <li>added image scale slider</li>
+        <li>added the download button</li>
+    </ul>
+
+    <h2>v1.0.0</h2>
+    <ul>
+        <li>initial release</li>
+    </ul>
+</div>
 
 <script src="main.js"></script>
